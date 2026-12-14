@@ -108,6 +108,9 @@ def public_player(p):
         "kepes": p.get("kepes", 0),
         "rank": p.get("rank", 0),
         "studied": p.get("studied", 0),
+        "wins": p.get("wins", 0),
+        "losses": p.get("losses", 0),
+        "draws": p.get("draws", 0),
         "online": p.get("online", False),
     }
 
@@ -184,6 +187,9 @@ async def sync_progress(payload: dict):
         "kepes": max(payload.get("kepes", 0), old.get("kepes", 0)),
         "rank": max(payload.get("rank", 0), old.get("rank", 0)),
         "studied": max(payload.get("studied", 0), old.get("studied", 0)),
+        "wins": max(payload.get("wins", 0), old.get("wins", 0)),
+        "losses": max(payload.get("losses", 0), old.get("losses", 0)),
+        "draws": max(payload.get("draws", 0), old.get("draws", 0)),
         "lastSeen": int(time.time()),
         "online": True,
     }
@@ -482,6 +488,20 @@ async def _broadcast_arena(duel):
 
 async def _finish_duel(duel, won):
     cid, oid = duel["creator"], duel["opponent"]
+
+    # --- статистика побед/поражений ---
+    def bump(id_key, win):
+        p = store.get(id_key)
+        if p:
+            p["wins"] = p.get("wins", 0) + (1 if win is True else 0)
+            p["losses"] = p.get("losses", 0) + (1 if win is False else 0)
+            p["draws"] = p.get("draws", 0) + (1 if win is None else 0)
+    if won == "tie":
+        bump(cid, None); bump(oid, None)
+    else:
+        bump(cid, won == cid); bump(oid, won == oid)
+    store.save()
+
     for side in (cid, oid):
         other = oid if side == cid else cid
         if won == "tie":
@@ -498,6 +518,9 @@ async def _finish_duel(duel, won):
             "hp": {cid: duel["hp"][cid], oid: duel["hp"][oid]},
             "correct": {cid: duel["correct"][cid], oid: duel["correct"][oid]},
             "scores": {cid: duel["scores"][cid], oid: duel["scores"][oid]},
+            "stats": {"wins": store.get(side).get("wins",0) if store.get(side) else 0,
+                      "losses": store.get(side).get("losses",0) if store.get(side) else 0,
+                      "draws": store.get(side).get("draws",0) if store.get(side) else 0},
         })
     store.duels.pop(duel["id"], None)
 
