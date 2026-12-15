@@ -107,12 +107,22 @@ def public_player(p):
         "total": p.get("total", 0),
         "kepes": p.get("kepes", 0),
         "rank": p.get("rank", 0),
-        "studied": p.get("studied", 0),
+        "studiedCount": p.get("studiedCount", 0),
         "wins": p.get("wins", 0),
         "losses": p.get("losses", 0),
         "draws": p.get("draws", 0),
         "online": p.get("online", False),
     }
+
+
+# Полный профиль со всем прогрессом игрока (для восстановления на любом ноуте).
+def full_profile(p):
+    prof = public_player(p)
+    prof["studied"] = p.get("studied", [])
+    prof["answered"] = p.get("answered", [])
+    prof["hintCache"] = p.get("hintCache", {})
+    prof["friends"] = p.get("friends", [])
+    return prof
 
 
 # ---------------------------------------------------------------------------
@@ -150,6 +160,7 @@ async def register(payload: dict):
     pid = str(pid)
     now = int(time.time())
     old = store.get(pid)
+    # полный прогресс передаём дальше (восстановление/сохранение)
     prof = {
         "id": int(pid) if str(pid).isdigit() else pid,
         "lastname": payload.get("lastname") or (old or {}).get("lastname") or "",
@@ -159,24 +170,59 @@ async def register(payload: dict):
         "total": payload.get("total", (old or {}).get("total", 0)),
         "kepes": payload.get("kepes", (old or {}).get("kepes", 0)),
         "rank": payload.get("rank", (old or {}).get("rank", 0)),
-        "studied": payload.get("studied", (old or {}).get("studied", 0)),
+        "studiedCount": payload.get("studiedCount", (old or {}).get("studiedCount", 0)),
+        "studied": payload.get("studied", (old or {}).get("studied", [])),
+        "answered": payload.get("answered", (old or {}).get("answered", [])),
+        "hintCache": payload.get("hintCache", (old or {}).get("hintCache", {})),
+        "friends": payload.get("friends", (old or {}).get("friends", [])),
+        "wins": payload.get("wins", (old or {}).get("wins", 0)),
+        "losses": payload.get("losses", (old or {}).get("losses", 0)),
+        "draws": payload.get("draws", (old or {}).get("draws", 0)),
         "lastSeen": now,
         "online": True,
     }
     saved = store.upsert(prof)
     store.save()
     await broadcast_players()
-    return public_player(saved)
+    return full_profile(saved)
+
+
+@app.post("/login")
+async def login(payload: dict):
+    """Восстановить прогресс игрока по имени+фамилии или по ID."""
+    name = payload.get("name")
+    pid = payload.get("id")
+    if pid is None and not name:
+        return {"error": "no id or name"}
+    cand = None
+    if pid is not None:
+        cand = store.get(str(pid))
+    if cand is None and name:
+        lname, _, fname = (name or "").strip().partition(" ")
+        lk = lambda s: str(s or "").strip().lower()
+        for p in store.all():
+            if lk(p.get("lastname")) == lk(lname) and (not fname or lk(p.get("firstname")) == lk(fname)):
+                cand = p
+                break
+    if not cand:
+        return {"error": "not found"}
+    cand["online"] = True
+    cand["lastSeen"] = int(time.time())
+    store.save()
+    await broadcast_players()
+    return full_profile(cand)
 
 
 @app.post("/sync")
 async def sync_progress(payload: dict):
-    """Игра шлёт свой результат (прохождения), сервер хранит максимум."""
+    """Игра шлёт свой результат (прохождения), сервер хранит максимум и полный прогресс."""
     pid = payload.get("id")
     if pid is None:
         return {"error": "no id"}
     pid = str(pid)
     old = store.get(pid) or {}
+    def _max(a, b):
+        return a if a is None or b is None else max(a, b)
     prof = {
         "id": int(pid) if str(pid).isdigit() else pid,
         "lastname": payload.get("lastname", old.get("lastname", "")),
@@ -186,7 +232,11 @@ async def sync_progress(payload: dict):
         "total": max(payload.get("total", 0), old.get("total", 0)),
         "kepes": max(payload.get("kepes", 0), old.get("kepes", 0)),
         "rank": max(payload.get("rank", 0), old.get("rank", 0)),
-        "studied": max(payload.get("studied", 0), old.get("studied", 0)),
+        "studiedCount": max(payload.get("studiedCount", 0), old.get("studiedCount", 0)),
+        "studied": dedupe(old.get("studied", []) + (payload.get("studied") or [])),
+        "answered": dedupe(old.get("answered", []) + (payload.get("answered") or [])),
+        "hintCache": merge_dict(old.get("hintCache", {}), payload.get("hintCache") or {}),
+        "friends": dedupe(old.get("friends", []) + (payload.get("friends") or [])),
         "wins": max(payload.get("wins", 0), old.get("wins", 0)),
         "losses": max(payload.get("losses", 0), old.get("losses", 0)),
         "draws": max(payload.get("draws", 0), old.get("draws", 0)),
@@ -196,7 +246,25 @@ async def sync_progress(payload: dict):
     saved = store.upsert(prof)
     store.save()
     await broadcast_players()
-    return public_player(saved)
+    return full_profile(saved)
+
+
+def dedupe(lst):
+    seen = set()
+    out = []
+    for x in lst or []:
+        key = str(x)
+        if key not in seen:
+            seen.add(key)
+            out.append(x)
+    return out
+
+
+def merge_dict(a, b):
+    out = dict(a or {})
+    for k, v in (b or {}).items():
+        out[k] = v
+    return out
 
 
 @app.get("/rating")
