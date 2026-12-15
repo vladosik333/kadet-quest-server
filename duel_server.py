@@ -122,6 +122,8 @@ def full_profile(p):
     prof["answered"] = p.get("answered", [])
     prof["hintCache"] = p.get("hintCache", {})
     prof["friends"] = p.get("friends", [])
+    prof["hasScooter"] = bool(p.get("hasScooter", False))
+    prof["restBonus"] = p.get("restBonus", "")
     return prof
 
 
@@ -178,6 +180,8 @@ async def register(payload: dict):
         "wins": payload.get("wins", (old or {}).get("wins", 0)),
         "losses": payload.get("losses", (old or {}).get("losses", 0)),
         "draws": payload.get("draws", (old or {}).get("draws", 0)),
+        "hasScooter": bool(payload.get("hasScooter", (old or {}).get("hasScooter", False))),
+        "restBonus": payload.get("restBonus", (old or {}).get("restBonus", "")),
         "lastSeen": now,
         "online": True,
     }
@@ -240,6 +244,8 @@ async def sync_progress(payload: dict):
         "wins": max(payload.get("wins", 0), old.get("wins", 0)),
         "losses": max(payload.get("losses", 0), old.get("losses", 0)),
         "draws": max(payload.get("draws", 0), old.get("draws", 0)),
+        "hasScooter": bool((payload.get("hasScooter") or old.get("hasScooter") or False)),
+        "restBonus": (payload.get("restBonus") or old.get("restBonus") or ""),
         "lastSeen": int(time.time()),
         "online": True,
     }
